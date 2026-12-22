@@ -6,6 +6,9 @@ interface IHistory extends Array<IRelease> { }
 export class _Changes
 {
     static data: IHistory = [
+        ['1.6.1', 'AvatarGeneratorLink', [
+            ['Add', 'Avatar generator link in settings, shown only if configured'],
+        ]],
         ['1.6.0', 'Thoughts', [
             ['Fix', 'GUI disabled and not retrieving room participant presences after page reload in new Chrome (unload event doesn\'t fire)'],
             ['Fix', 'Race when removing a badge before it\'s image has been resolved'],

@@ -63,22 +63,46 @@ export class SettingsWindow extends FullWindow<FullWindowOptions>
 
     private makeOptionalAvatarGeneratorSection(): void
     {
-        const avatarGenUrl = Config.get('settings.avatarGeneratorLink', 'https://www.weblin.io/Avatars');
-        //const avatarGenUrl = Config.get('settings.avatarGeneratorLink', '');
-        if (avatarGenUrl) {
-            const sectionElem = DomUtils.elemOfHtml('<div class="generator-section" data-translate="children"/>');
-
-            // old Avatar Generator Hint code:
-            this.scrollPaneElem.append(DomUtils.elemOfHtml('<div class="label" data-translate="text:Popup"></div>'));
-            const avatarGenBlockElem = DomUtils.elemOfHtml('<div class="avatar-generator" data-translate="children">');
-            avatarGenBlockElem.append(DomUtils.elemOfHtml('<div data-translate="text:Popup">Create your own avatar</div>'))
-            const avatarGenLabel = this.app.translateText('Popup.Avatar Generator', 'Avatar Generator')
-            avatarGenBlockElem.append(DomUtils.makeExternalTextLinkElem(avatarGenUrl, avatarGenLabel))
-            PointerEventDispatcher.protectElementsWithDefaultActions(this.app, avatarGenBlockElem);
-            this.scrollPaneElem.append(avatarGenBlockElem);
-
-            this.contentElem.append(sectionElem);
+        const avatarGeneratorUrl = as.String(Config.get('settings.avatarGeneratorLink', ''));
+        if (!is.nonEmptyString(avatarGeneratorUrl)) {
+            return;
         }
+
+        const hintElem = DomUtils.elemOfHtml(
+            '<div class="avatar-generator" data-translate="children">'
+            + '<div class="avatar-generator-text" data-translate="children">'
+            + '<span data-translate="text:Popup">Create your own avatar</span>'
+            + '</div>'
+            + '</div>'
+        );
+        const linkLabel = this.app.translateText('Popup.Avatar Generator', 'Avatar Generator');
+        const linkElem = DomUtils.makeExternalTextLinkElem(avatarGeneratorUrl, linkLabel);
+        hintElem.querySelector('.avatar-generator-text').append(linkElem);
+
+        const imageUrl = as.String(Config.get('settings.avatarGeneratorImage', ''));
+        if (is.nonEmptyString(imageUrl)) {
+            hintElem.append(this.makeAvatarGeneratorImageElem(imageUrl, linkElem.href));
+        } else {
+            hintElem.classList.add('without-image');
+        }
+
+        PointerEventDispatcher.protectElementsWithDefaultActions(this.app, hintElem);
+        this.scrollPaneElem.append(hintElem);
+    }
+
+    private makeAvatarGeneratorImageElem(imageUrl: string, avatarGeneratorUrl: string): HTMLElement
+    {
+        const imageWrapHtml = '<a class="avatar-generator-image" target="_blank"><img alt=""/></a>';
+        const imageWrapElem = DomUtils.elemOfHtml(imageWrapHtml);
+        imageWrapElem.setAttribute('href', avatarGeneratorUrl);
+        const imageElem = imageWrapElem.querySelector('img');
+        // Data URL via background: page CSPs may block images from the WebEx host.
+        BackgroundMessage.fetchUrlAsDataUrl(imageUrl, '')
+            .catch(error => imageUrl)
+            .then(imageDataUrl => {
+                imageElem.src = imageDataUrl;
+            });
+        return imageWrapElem;
     }
 
     private makeHeaderSection(): void

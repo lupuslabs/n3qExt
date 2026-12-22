@@ -2816,6 +2816,36 @@
     filter: var(--avatar-glow-filter);
 }
 
+#n3qD .settingswindow .avatar-generator {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--base-spacing-horizontal);
+    align-items: start;
+    line-height: 1.4;
+}
+#n3qD .settingswindow .avatar-generator.without-image {
+    grid-template-columns: minmax(0, 1fr);
+}
+#n3qD .settingswindow .avatar-generator-image {
+    display: block;
+    cursor: pointer;
+}
+#n3qD .settingswindow .avatar-generator-image img {
+    display: block;
+    width: 100%;
+    height: auto;
+    transition: transform 0.12s ease-out, filter 0.12s ease-out;
+}
+#n3qD .settingswindow .avatar-generator-image:hover img {
+    transform: scale(1.01);
+    filter: brightness(1.05) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.15));
+}
+#n3qD .settingswindow .avatar-generator-image:active img {
+    transform: scale(0.99);
+    filter: brightness(0.95);
+}
+
 #n3qD .settingswindow .footer-section {
     flex: 0 0 auto;
     display: flex;
