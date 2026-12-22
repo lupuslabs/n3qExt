@@ -56,8 +56,29 @@ export class SettingsWindow extends FullWindow<FullWindowOptions>
         await this.makeDevConfigSection().catch(error => this.app.onError(error));
         this.makeNicknameSection();
         this.makeAvatarSection();
+        this.makeOptionalAvatarGeneratorSection();
 
         this.makeFooterSection();
+    }
+
+    private makeOptionalAvatarGeneratorSection(): void
+    {
+        const avatarGenUrl = Config.get('settings.avatarGeneratorLink', 'https://www.weblin.io/Avatars');
+        //const avatarGenUrl = Config.get('settings.avatarGeneratorLink', '');
+        if (avatarGenUrl) {
+            const sectionElem = DomUtils.elemOfHtml('<div class="generator-section" data-translate="children"/>');
+
+            // old Avatar Generator Hint code:
+            this.scrollPaneElem.append(DomUtils.elemOfHtml('<div class="label" data-translate="text:Popup"></div>'));
+            const avatarGenBlockElem = DomUtils.elemOfHtml('<div class="avatar-generator" data-translate="children">');
+            avatarGenBlockElem.append(DomUtils.elemOfHtml('<div data-translate="text:Popup">Create your own avatar</div>'))
+            const avatarGenLabel = this.app.translateText('Popup.Avatar Generator', 'Avatar Generator')
+            avatarGenBlockElem.append(DomUtils.makeExternalTextLinkElem(avatarGenUrl, avatarGenLabel))
+            PointerEventDispatcher.protectElementsWithDefaultActions(this.app, avatarGenBlockElem);
+            this.scrollPaneElem.append(avatarGenBlockElem);
+
+            this.contentElem.append(sectionElem);
+        }
     }
 
     private makeHeaderSection(): void
@@ -124,15 +145,6 @@ export class SettingsWindow extends FullWindow<FullWindowOptions>
         })[0];
         avatarGallery.append(rightElem);
         this.scrollPaneElem.append(avatarGallery);
-
-        // this.scrollPaneElem.append(DomUtils.elemOfHtml('<div class="label" data-translate="text:Popup"></div>'));
-        // const avatarGenBlockElem = DomUtils.elemOfHtml('<div class="avatar-generator" data-translate="children">');
-        // avatarGenBlockElem.append(DomUtils.elemOfHtml('<div data-translate="text:Popup">Create your own avatar</div>'))
-        // const avatarGenUrl = Config.get('settings.avatarGeneratorLink', 'https://www.weblin.io/Avatars');
-        // const avatarGenLabel = this.app.translateText('Popup.Avatar Generator', 'Avatar Generator')
-        // avatarGenBlockElem.append(DomUtils.makeExternalTextLinkElem(avatarGenUrl, avatarGenLabel))
-        // PointerEventDispatcher.protectElementsWithDefaultActions(this.app, avatarGenBlockElem);
-        // this.scrollPaneElem.append(avatarGenBlockElem);
     }
 
     private updateCurrentAvatar(currentAvatar): void {
