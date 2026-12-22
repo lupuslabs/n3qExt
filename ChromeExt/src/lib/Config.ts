@@ -134,7 +134,7 @@ export class Config
         settings: {
             nameGeneratorBlocklistRetries: 30,
             nameGeneratorBlocklist: ['black', 'bronze', 'brown', 'chocolate', 'coffee', 'maroon', 'white', 'yellow'],
-            avatarGeneratorLink: 'https://www.weblin.io/Avatars',
+            avatarGeneratorLink: '',
             contentAdditionalWidth: 100, // Extra width to account for the user opening the dev options.
             contentAdditionalHeight: 80, // Extra height to account for the user opening the dev options.
         },
