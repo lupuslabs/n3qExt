@@ -2819,7 +2819,9 @@
 #n3qD .settingswindow .avatar-generator {
     grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    /* Must not widen the window: the unwrapped hint text would set the content width. */
+    contain: inline-size;
+    grid-template-columns: minmax(0, 1fr) 200px;
     column-gap: var(--base-spacing-horizontal);
     align-items: start;
     line-height: 1.4;
@@ -2833,8 +2835,10 @@
 }
 #n3qD .settingswindow .avatar-generator-image img {
     display: block;
-    width: 100%;
-    height: auto;
+    /* Fixed size: the window measures its content before the image has loaded. */
+    width: 200px;
+    height: 100px;
+    object-fit: contain;
     transition: transform 0.12s ease-out, filter 0.12s ease-out;
 }
 #n3qD .settingswindow .avatar-generator-image:hover img {

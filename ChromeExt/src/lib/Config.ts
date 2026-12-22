@@ -137,8 +137,8 @@ export class Config
             // avatarGeneratorLink: 'https://www.weblin.io/Avatars',
             avatarGeneratorLink: '',
             avatarGeneratorImage: '',
-            contentAdditionalWidth: 100, // Extra width to account for the user opening the dev options.
-            contentAdditionalHeight: 0, // Extra height to account for the user opening the dev options.
+            contentAdditionalWidth: 40, // Extra width to account for the user opening the dev options.
+            contentAdditionalHeight: 10, // Extra height to account for the user opening the dev options.
         },
         design: {
             name: 'basic',
