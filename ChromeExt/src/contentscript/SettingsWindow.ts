@@ -215,7 +215,7 @@ export class SettingsWindow extends FullWindow<FullWindowOptions>
     {
         const inputId = DomUtils.makeUniqueElemId();
 
-        this.userConfigBackupLabelElem = DomUtils.elemOfHtml(`<label class="label danger user-config-label" for="${inputId}">Config backup</label>`);
+        this.userConfigBackupLabelElem = DomUtils.elemOfHtml(`<label class="label danger user-config-label" for="${inputId}">Profile</label>`);
         this.scrollPaneElem.append(this.userConfigBackupLabelElem);
 
         this.userConfigBackupInputElem = <HTMLTextAreaElement> DomUtils.elemOfHtml(`<textarea id="${inputId}" class="danger user-config-input"/>`);
