@@ -40,7 +40,7 @@ export namespace WebsocketMessage {
                 }
                 const presences: { [userId: string]: RoomPresence } = {};
                 for (const [userId, presenceData] of Object.entries(messageData.PresencesUpdatedOrEntered)) {
-                    if (!is.stringsObject(presenceData)) {
+                    if (!is.stringMapObject(presenceData)) {
                         throw new Error(`Invalid data for type ${type}: PresencesUpdatedOrEntered contains a non-object or an object having a non-string key or value!`);
                     }
                     presences[userId] = { UserId: String(presenceData.UserId) };
@@ -58,7 +58,7 @@ export namespace WebsocketMessage {
                 );
             }
             case RoomItemsNotification.name: {
-                if (!is.array<object>(messageData.ItemsUpdatedOrCreated, is.stringsObject)) {
+                if (!is.array<object>(messageData.ItemsUpdatedOrCreated, is.stringMapObject)) {
                     throw new Error(`Invalid data for type ${type}: ItemsUpdatedOrCreated is not an array of string objects!`)
                 }
                 if (!is.array<string>(messageData.ItemsDeleted, is.string)) {
@@ -82,7 +82,7 @@ export namespace WebsocketMessage {
             )
 
             case ItemsNotification.name: {
-                if (!is.array(messageData.ItemsUpdatedOrCreated, is.stringsObject)) {
+                if (!is.array(messageData.ItemsUpdatedOrCreated, is.stringMapObject)) {
                     throw new Error(`Invalid data for type ${type}: ItemsUpdatedOrCreated is not an array of objects having only string keys and values!`);
                 }
                 if (!is.array(messageData.ItemsDeleted, is.string)) {
@@ -94,6 +94,17 @@ export namespace WebsocketMessage {
                     messageData.ItemsUpdatedOrCreated,
                     messageData.ItemsDeleted,
                 )
+            }
+            case InventorySnapshotNotification.name: {
+                if (!is.mapObject(messageData.ItemVersions, is.int)) {
+                    throw new Error(`Invalid data for type ${type}: ItemVersions is not an object of integers!`);
+                }
+                return new InventorySnapshotNotification(
+                    String(messageData.Id),
+                    String(messageData.ProviderId),
+                    String(messageData.InventoryId),
+                    messageData.ItemVersions,
+                );
             }
 
             case FriendshipProposalNotification.name: return new FriendshipProposalNotification(
@@ -299,6 +310,15 @@ export namespace WebsocketMessage {
             public readonly ItemsUpdatedOrCreated: Readonly<Readonly<{[p: string]: string}>[]>,
             public readonly ItemsDeleted: Readonly<string[]>,
         ) { super(Id) }
+    }
+
+    export class InventorySnapshotNotification extends Notification {
+        public constructor(
+            Id: string,
+            public readonly ProviderId: string,
+            public readonly InventoryId: string,
+            public readonly ItemVersions: Readonly<{ [itemId: string]: number }>,
+        ) { super(Id); }
     }
 
     export abstract class PersonActionNotification extends Notification {
