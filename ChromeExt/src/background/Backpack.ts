@@ -23,7 +23,7 @@ export class Backpack
     private readonly app: BackgroundApp
     private readonly retryStrategyMaker: RetryStrategyMaker
     private readonly dependentPresenceHelper: DependentPresenceHelper
-    private readonly lastProviderConfigJsons: Map<string, string> = new Map();
+    private readonly lastProviderConfigs: Map<string, Readonly<{ [p: string]: unknown }>> = new Map();
     private readonly itemPropertiesUrlProcessor: ItemPropertiesUrlProcessor;
 
     private readonly items: Map<string,Readonly<ItemProperties>> = new Map();
@@ -212,7 +212,7 @@ export class Backpack
         } catch (error) {
             log.info('Backpack.disableProvider', 'Provider stopping failed!', { providerId }, error);
         }
-        this.lastProviderConfigJsons.delete(providerId);
+        this.lastProviderConfigs.delete(providerId);
         this.providers.delete(providerId);
         const itemIdsToRemove = iter(this.items.entries())
             .filter(([itemId, item]) => item[Pid.Provider] === providerId)
@@ -223,13 +223,12 @@ export class Backpack
 
     private maintainProvider(providerId: string, providerConfig: {[p:string]:any}, loadItems: boolean): void
     {
-        const providerConfigJson = JSON.stringify(providerConfig);
         let provider: null|IItemProvider = this.providers.get(providerId) ?? null;
 
-        const lastProviderConfigJson = this.lastProviderConfigJsons.get(providerId)
-        if (providerConfigJson !== lastProviderConfigJson) {
+        const lastProviderConfig = this.lastProviderConfigs.get(providerId) ?? null;
+        if (!is.deepEqual(providerConfig, lastProviderConfig)) {
             if (provider) {
-                log.info('Backpack.maintainProvider', 'Enabled provider\'s config changed.', { providerId, providerConfigJson, lastProviderConfigJson });
+                log.info('Backpack.maintainProvider', 'Enabled provider\'s config changed.', { providerId, providerConfig, lastProviderConfig });
                 this.disableProvider(providerId, provider);
                 provider = null;
             }
@@ -241,7 +240,7 @@ export class Backpack
                 log.info('Backpack.maintainProvider', 'Provider initialization failed!', { providerId, providerConfig, error }, error);
                 return;
             }
-            this.lastProviderConfigJsons.set(providerId, providerConfigJson);
+            this.lastProviderConfigs.set(providerId, structuredClone(providerConfig));
             if (provider) {
                 this.providers.set(providerId, provider);
             }

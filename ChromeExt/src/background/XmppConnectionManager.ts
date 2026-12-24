@@ -38,7 +38,7 @@ export class XmppConnectionManager
     private isRunning: boolean = true
 
     private xmppConfig: null|XmppConfig = null
-    private xmppConfigChanged: boolean = false
+    private isXmppReconnectNeeded: boolean = false
     private currentClientId: number = 0
     private client: null|Client = null
     private lastServerPresenceTimeMs: number = 0
@@ -94,7 +94,7 @@ export class XmppConnectionManager
                 this.startXmpp()
             } break;
             case 'connecting': {
-                if (this.xmppConfigChanged) {
+                if (this.isXmppReconnectNeeded) {
                     this.stopClient(this.currentClientId, this.client)
                 } else if ((this.client?.status ?? 'offline') === 'online') {
                     this.clientStatus = 'online'
@@ -112,7 +112,7 @@ export class XmppConnectionManager
                 }
             } break;
             case 'online': {
-                if (this.xmppConfigChanged) {
+                if (this.isXmppReconnectNeeded) {
                     this.stopClient(this.currentClientId, this.client)
                 } else if ((this.client?.status ?? 'offline') !== 'online') {
                     this.clientStatus = 'connecting'
@@ -133,21 +133,21 @@ export class XmppConnectionManager
         }
     }
 
-    public onConfigUpdated(): void
-    {
+    public onConfigUpdated(): void {
         this.makeXmppConfig().then(xmppConfigNew => {
-            if (this.xmppConfig && this.areXmppConfigsEqual(xmppConfigNew, this.xmppConfig)) {
-                return
+            const xmppConfigOld = this.xmppConfig;
+            this.xmppConfig = xmppConfigNew;
+            if (xmppConfigOld && !this.isXmppConfigUpdateMandatingReconnect(xmppConfigNew, xmppConfigOld)) {
+                return;
             }
-            this.xmppConfig = xmppConfigNew
-            this.xmppConfigChanged = true
-            this.maintain()
-        }).catch(error => log.info('XmppConnectionManager.onConfigUpdated', error))
+            this.isXmppReconnectNeeded = true;
+            this.maintain();
+        }).catch(error => log.info('XmppConnectionManager.onConfigUpdated', error));
     }
 
-    private areXmppConfigsEqual(a: XmppConfig, b: XmppConfig): boolean
-    {
-        return Object.entries(a).every(([k, v]) => b[k] === v)
+    private isXmppConfigUpdateMandatingReconnect(a: XmppConfig, b: XmppConfig): boolean {
+        // No restart needed for changed credentials until the old account gets kicked.
+        return a.service !== b.service || a.domain !== b.domain || a.resource !== b.resource;
     }
 
     private async makeXmppConfig(): Promise<XmppConfig>
@@ -196,7 +196,7 @@ export class XmppConnectionManager
         client.on('stanza', stanza => this.onXmppStanza(clientId, client, stanza))
         client.start().catch((error: any) => { /* Already handled by onXmppError */ })
         this.client = client
-        this.xmppConfigChanged = false
+        this.isXmppReconnectNeeded = false
         log.info('XmppConnectionManager.startXmpp: Created new XMPP client.', { clientId, client, xmppConfig })
     }
 
