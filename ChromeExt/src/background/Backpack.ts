@@ -29,6 +29,7 @@ export class Backpack
     private readonly items: Map<string,Readonly<ItemProperties>> = new Map();
     private readonly rooms: Map<string,Set<string>> = new Map(); // room JID => Set of item ID
     private readonly providers: Map<string, IItemProvider> = new Map<string, IItemProvider>();
+    private readonly providerSnapshots: Map<string, Readonly<{ [p: string]: number }>> = new Map(); // provider ID => item versions.
 
     private readonly callableBackpackUpdateListeners: CallableEventListeners<BackpackUpdateEventData> = new CallableEventListeners('backpackUpdate');
 
@@ -87,6 +88,10 @@ export class Backpack
             }
         }
         return count;
+    }
+
+    public onSnapshotFromProvider(providerId: string, itemVersions: Readonly<{ [p: string]: number }>): void {
+        this.providerSnapshots.set(providerId, itemVersions);
     }
 
     public async onItemUpdateFromProvider(itemsDeleted: ReadonlyArray<string>, itemsCreatedOrUpdated: ReadonlyArray<ItemProperties>): Promise<void>
@@ -245,9 +250,22 @@ export class Backpack
                 this.providers.set(providerId, provider);
             }
         }
+        if (!provider) {
+            return;
+        }
+
+        const itemVersions = this.providerSnapshots.get(providerId) ?? null;
+        if (itemVersions !== null) {
+            try {
+                provider.onSnapshotFromProvider(itemVersions);
+                this.providerSnapshots.delete(providerId);
+            } catch (error) {
+                log.info('Backpack.maintainProvider', 'Provider snapshot handling failed!', { providerId, itemVersions, error }, error);
+            }
+        }
 
         try {
-            provider?.maintain();
+            provider.maintain();
         } catch (error) {
             log.info('Backpack.maintainProvider', 'Provider maintenance failed!', { providerId, providerConfig, error }, error);
         }

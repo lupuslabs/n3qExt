@@ -19,6 +19,8 @@ export interface IItemProvider
     // itemsToLoad are elements of itemsToGet with a matching provider ID, but without a matching item in itemsLoaded.
     getLoadedItemsByInventoryItemIds(itemsToGet: Readonly<ItemProperties>[]): { itemsLoaded: ItemProperties[], itemsToLoad: ItemProperties[] }
 
+    onSnapshotFromProvider(itemVersions: Readonly<{ [p: string]: number }>): void;
+
     getItemIds(): Promise<string[]>;
     addItem(itemId: string, props: ItemProperties, options: ItemChangeOptions): Promise<void>;
     deleteItem(itemId: string, options: ItemChangeOptions): Promise<void>;

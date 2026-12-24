@@ -71,6 +71,11 @@ export namespace HostedInventoryItemProvider
         private initState: ProviderInitState = 'start';
         private retryStrategy: RetryStrategy;
 
+        private snapshotToProcess: null|Readonly<{ [p: string]: number }> = null;
+        private isProcessingSnapshot: boolean = false;
+        private snapshotRetryStrategy: null|RetryStrategy = null;
+        private hasProcessedAnySnapshotSuccessfully: boolean = false;
+
         private nicknameKnownByServer = '';
         private isSendingNicknameToServer: boolean = false;
         private avatarKnownByServer = '';
@@ -141,10 +146,21 @@ export namespace HostedInventoryItemProvider
             }
 
             case 'loadServerItems': {
+                if (this.hasProcessedAnySnapshotSuccessfully) {
+                    // Got items from successful snapshot processing.
+                    this.initState = 'afterServerItemsLoaded';
+                    this.maintain();
+                    return;
+                }
                 if (this.retryStrategy.getNoTriesLeft()) {
                     log.info('loadServerItems tries exhausted!');
                     this.initState = 'running';
                     this.maintain();
+                    return;
+                }
+                if (this.snapshotToProcess) {
+                    // Does its own retry management and clears snapshotToProcess on success or final failure:
+                    void this.processSnapshot(); // Not awaited so maintain can terminate immediately.
                     return;
                 }
                 if (!this.retryStrategy.getTryNow(Date.now())) {
@@ -218,6 +234,10 @@ export namespace HostedInventoryItemProvider
 
             case 'running': {
                 this.checkMaintainItemCache();
+
+                // Does its own retry management and clears snapshotToProcess on success or final failure:
+                void this.processSnapshot(); // Not awaited so maintain can terminate immediately.
+
                 return;
             }
 
@@ -263,6 +283,74 @@ export namespace HostedInventoryItemProvider
             return itemIds;
         }
 
+        public onSnapshotFromProvider(itemVersions: Readonly<{ [p: string]: number }>): void {
+            if (this.loadUserItems) {
+                this.snapshotToProcess = itemVersions;
+            }
+        }
+
+        private async processSnapshot(): Promise<void> {
+            if (!this.running || this.snapshotToProcess === null || this.isProcessingSnapshot) {
+                return;
+            }
+
+            this.snapshotRetryStrategy ??= this.retryStrategyMaker.makeRetryStrategy();
+            if (this.snapshotRetryStrategy.getNoTriesLeft()) {
+                // Give up on this snapshot:
+                this.snapshotToProcess = null;
+                this.snapshotRetryStrategy = null;
+                return;
+            }
+            if (!this.snapshotRetryStrategy.getTryNow(Date.now())) {
+                return;
+            }
+
+            try {
+                this.isProcessingSnapshot = true;
+                const itemVersions = this.snapshotToProcess;
+                await this.processSnapshotOrThrow(itemVersions);
+                this.hasProcessedAnySnapshotSuccessfully = true;
+                if (this.snapshotToProcess === itemVersions) {
+                    this.snapshotToProcess = null;
+                    this.snapshotRetryStrategy = null;
+                }
+            } catch (error) {
+                log.info('HostedInventoryItemProvider.processSnapshot: processSnapshotOrThrow failed.', error);
+            } finally {
+                this.isProcessingSnapshot = false;
+            }
+        }
+
+        private async processSnapshotOrThrow(itemVersions: Readonly<{ [p: string]: number }>): Promise<void> {
+            const itemsToFetch: string[] = [];
+            for (const [itemId, item] of this.backpack.getItems()) {
+                if (
+                    ItemProperties.getProviderId(item) === this.id
+                    && ItemProperties.getVersion(item) !== itemVersions[itemId]
+                ) {
+                    itemsToFetch.push(itemId); // Updated or deleted.
+                }
+            }
+            for (const itemId of Object.keys(itemVersions)) {
+                if (this.backpack.getItemOrNull(itemId) === null) { // ID Collision is assumed to never happen.
+                    itemsToFetch.push(itemId); // New.
+                }
+            }
+            if (itemsToFetch.length === 0) {
+                return;
+            }
+
+            // Let errors fall through:
+            const fetchedItems: ReadonlyArray<ItemProperties> = await this.getOwnItemsFromServer(itemsToFetch);
+            if (!this.running) {
+                return;
+            }
+
+            const fetchedItemIds: Set<string> = new Set(fetchedItems.map(item => ItemProperties.getId(item)));
+            const deletedItemIds = itemsToFetch.filter(itemId => !fetchedItemIds.has(itemId));
+            await this.backpack.onItemUpdateFromProvider(deletedItemIds, fetchedItems);
+        }
+
         async getItemsByInventoryItemIds(itemsToGet: ItemProperties[]): Promise<ItemProperties[]>
         {
             const { itemsLoaded, itemsToLoadByInventory } = this.getItemsLoadedAndInventoryItemIdsToLoad(itemsToGet);
@@ -287,26 +375,28 @@ export namespace HostedInventoryItemProvider
             return { itemsLoaded, itemsToLoad }
         }
 
-        async loadServerItems(): Promise<void>
-        {
-            let itemIds = await this.getItemIds();
-
-            let multiItemProperties = {};
-            if (itemIds.length > 0) {
-                try {
-                    const request = new RpcProtocol.UserGetItemPropertiesRequest(this.userId, this.accessToken, this.app.getLanguage(), this.userId, itemIds);
-                    const response = <RpcProtocol.UserGetItemPropertiesResponse>await this.rpcClient.call(this.getConfig().itemApiUrl, request);
-                    multiItemProperties = response.multiItemProperties;
-                } catch (error) {
-                    // this.handleException(ex);
-                    throw error;
-                }
-            }
-
+        public async loadServerItems(): Promise<void> {
+            const itemIds = await this.getItemIds();
             if (!this.running) {
                 return;
             }
-            await this.backpack.onItemUpdateFromProvider([], Object.values(multiItemProperties));
+            const items: ItemProperties[] = await this.getOwnItemsFromServer(itemIds);
+            if (!this.running) {
+                return;
+            }
+            await this.backpack.onItemUpdateFromProvider([], items);
+        }
+
+        private async getOwnItemsFromServer(itemIds: ReadonlyArray<string>): Promise<ItemProperties[]> {
+            if (itemIds.length === 0) {
+                return [];
+            }
+            const itemApiUrl = this.getConfig().itemApiUrl;
+            const lang = this.app.getLanguage();
+            const request = new RpcProtocol.UserGetItemPropertiesRequest(this.userId, this.accessToken, lang, this.userId, itemIds);
+            const response = <RpcProtocol.UserGetItemPropertiesResponse>await this.rpcClient.call(itemApiUrl, request);
+            const items = Object.values(response.multiItemProperties);
+            return items;
         }
 
         async loadWeb3Items(): Promise<void>
