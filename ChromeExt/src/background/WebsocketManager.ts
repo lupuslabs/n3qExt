@@ -151,6 +151,9 @@ export class WebsocketManager
         if (notification instanceof Message.ItemsNotification) {
             return this.handleItemsNotification(notification)
         }
+        if (notification instanceof Message.InventorySnapshotNotification) {
+            return this.handleInventorySnapshotNotification(notification)
+        }
         if (notification instanceof Message.InstantMessageNotification) {
             return this.app.getInstantMessageManager().handleInstantMessageNotification(notification)
         }
@@ -174,5 +177,19 @@ export class WebsocketManager
         }
         await this.app.getBackpack().onItemUpdateFromProvider(notification.ItemsDeleted, notification.ItemsUpdatedOrCreated)
         this.log.logDebug('WebsocketManager.handleItemsNotification: Updated backpack.', { notification })
+    }
+
+    private async handleInventorySnapshotNotification(notification: Message.InventorySnapshotNotification): Promise<void> {
+        if (notification.InventoryId !== this.app.getUserId()) {
+            this.log.logInfo('WebsocketManager.InventorySnapshotNotification: InventorySnapshotNotification isn\'t for our backpack.', { notification })
+            return;
+        }
+        if (!Utils.isBackpackEnabled()) {
+            this.log.logInfo('WebsocketManager.InventorySnapshotNotification: Ignored InventorySnapshotNotification for our backpack because backpack is disabled.', { notification })
+            return;
+        }
+        this.app.getBackpack().onSnapshotFromProvider(notification.ProviderId, notification.ItemVersions);
+        this.app.getBackpack().maintain(true);
+        this.log.logDebug('WebsocketManager.InventorySnapshotNotification: Gave snapshot to backpack.', { notification });
     }
 }

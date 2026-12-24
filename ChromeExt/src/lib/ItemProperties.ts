@@ -197,7 +197,7 @@ type RawItemOverlayDefinition = {id: string, imageUrl: string, tooltipText: {[p:
 
 function isRawItemOverlayDefinition(elem: unknown): elem is RawItemOverlayDefinition
 {
-    return is.object(elem) && is.string(elem['id']) && is.string(elem['imageUrl']) && is.stringsObject(elem['tooltipText']);
+    return is.object(elem) && is.string(elem['id']) && is.string(elem['imageUrl']) && is.stringMapObject(elem['tooltipText']);
 }
 
 export type BadgeIframeData = Readonly<{

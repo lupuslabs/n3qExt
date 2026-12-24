@@ -97,6 +97,7 @@ Language-neutral rules for all code. This section is mirrored verbatim between t
 - 4-space indentation, LF line endings, UTF-8 without BOM, final newline, no trailing whitespace
 - No control structure one-liners: every `if`/`else`/loop body is braced and starts on its own line — neither brace-less bodies (`if (x) throw …;`) nor single-line braced bodies (`if (x) { return; }`)
 - Prefer putting long call arguments into variables over multiline calls
+- A result assigned to a named local right before being returned is deliberate — it gives one breakpoint where all results are inspectable; don't inline such locals into the return expression
 - Soft 120-column limit: shorten over-long lines by extracting variables (per the rule above) before going multiline; in the rare case both would be awkward, the line may stay longer
 - No multiline ternaries: a conditional expression stays on one line — one that would need wrapping becomes an `if`/`else` instead (assign to a variable declared just above it, or return from both branches)
 - Comments documenting a whole declaration (class, method, field, module) are `/** prose */` doc blocks — tooling shows them on hover; comments inside code are `//` lines regardless of length; plain `/* */` blocks are not used
@@ -144,6 +145,7 @@ TypeScript-specific rules; the General Code Style rules above also apply. Toolin
 - Wire/record types (message payloads, persisted records) declare `readonly` properties; mutation means constructing a new value
 - Explicit return types on all methods and functions, including `: void`
 - Boundary data (message payloads, XMPP stanzas) is typed `unknown` and narrowed with the `is.*` guards; `any` — explicit or implicit — is legacy
+- Keys the type doesn't declare are read with bracket syntax: index-signature keys, including objects narrowed from `unknown` via `is.object()` (`messageData['Id']`, not `messageData.Id`). Brackets mark the access as an unverified lookup. Declared members, optional ones included, use dot syntax. Dot access on index signatures is legacy
 - Named exports only, no default exports; imports at the top of the file, single-level relative paths (`./X`, `../lib/X`)
 - Imports are ordered from most basic to most specialized, not alphabetized: external packages and assets first, then own code layered upward (`is`, `as`, `iter` before `DomUtils` before windows/views before `ContentApp`)
 - Type-only imports use `import type { Foo }`

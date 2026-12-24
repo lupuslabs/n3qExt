@@ -67,10 +67,34 @@ export class is {
         return !is.nil(val) && typeof val === is.typeObject && Object.keys(val).length !== 0;
     }
 
-    static stringsObject(val: unknown): val is {[p: string]: string}
-    {
-        return is.object(val)
-            && !Object.entries(val).some(([k, v]) => !is.string(k) || !is.string(v))
+    public static mapObject<T>(val: unknown, elemChecker: (elem: unknown) => elem is T): val is {[p: string]: T} {
+        return is.object(val) && !is.array(val) && !Object.values(val).some(v => !elemChecker(v));
+    }
+    public static stringMapObject(val: unknown): val is {[p: string]: string} {
+        return is.mapObject(val, is.string);
+    }
+
+    /**
+     * Structural equality for JSON-like data (primitives, arrays, plain objects). Key order doesn't matter.
+     */
+    public static deepEqual(a: unknown, b: unknown): boolean {
+        if (Object.is(a, b)) {
+            return true;
+        }
+        if (is.array(a) || is.array(b)) {
+            if (!is.array(a) || !is.array(b) || a.length !== b.length) {
+                return false;
+            }
+            return a.every((elem, index) => is.deepEqual(elem, b[index]));
+        }
+        if (!is.object(a) || !is.object(b)) {
+            return false;
+        }
+        const keysOfA = Object.keys(a);
+        if (keysOfA.length !== Object.keys(b).length) {
+            return false;
+        }
+        return keysOfA.every(key => Object.hasOwn(b, key) && is.deepEqual(a[key], b[key]));
     }
 
     static array(val: unknown): val is unknown[];

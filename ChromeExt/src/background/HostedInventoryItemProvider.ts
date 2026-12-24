@@ -53,6 +53,8 @@ export namespace HostedInventoryItemProvider
 
     export class Provider implements IItemProvider
     {
+        public static readonly type = 'HostedInventoryItemProvider';
+
         private readonly app: BackgroundApp;
         private readonly backpack: Backpack;
         private readonly retryStrategyMaker: RetryStrategyMaker
@@ -60,16 +62,24 @@ export namespace HostedInventoryItemProvider
         private readonly providerDefinition: Definition
         private config: null|Config = null;
 
-        static readonly type = 'HostedInventoryItemProvider';
         private readonly rpcClient: RpcClient = new RpcClient();
         private readonly userId: string;
         private readonly accessToken: string;
 
-        private loadUserItems: boolean;
-        private userItemsLoaded: boolean = false; // Mainly whether the "default" item should be known.
+        private readonly loadUserItems: boolean;
         private running: boolean = false; // Whether this is configured and not stopped. Items may or may not be loaded.
         private initState: ProviderInitState = 'start';
         private retryStrategy: RetryStrategy;
+
+        private snapshotToProcess: null|Readonly<{ [p: string]: number }> = null;
+        private isProcessingSnapshot: boolean = false;
+        private snapshotRetryStrategy: null|RetryStrategy = null;
+        private hasProcessedAnySnapshotSuccessfully: boolean = false;
+
+        private nicknameKnownByServer = '';
+        private isSendingNicknameToServer: boolean = false;
+        private avatarKnownByServer = '';
+        private isSendingAvatarToServer: boolean = false;
 
         constructor(app: BackgroundApp, backpack: Backpack, retryStrategyMaker: RetryStrategyMaker, loadUserItems: boolean, id: string, providerDefinition: Definition)
         {
@@ -136,11 +146,21 @@ export namespace HostedInventoryItemProvider
             }
 
             case 'loadServerItems': {
-                if (this.retryStrategy.getNoTriesLeft()) {
-                    log.info('loadServerItems tries exhausted!');
-                    this.loadUserItems = false;
+                if (this.hasProcessedAnySnapshotSuccessfully) {
+                    // Got items from successful snapshot processing.
                     this.initState = 'afterServerItemsLoaded';
                     this.maintain();
+                    return;
+                }
+                if (this.retryStrategy.getNoTriesLeft()) {
+                    log.info('loadServerItems tries exhausted!');
+                    this.initState = 'running';
+                    this.maintain();
+                    return;
+                }
+                if (this.snapshotToProcess) {
+                    // Does its own retry management and clears snapshotToProcess on success or final failure:
+                    void this.processSnapshot(); // Not awaited so maintain can terminate immediately.
                     return;
                 }
                 if (!this.retryStrategy.getTryNow(Date.now())) {
@@ -151,7 +171,6 @@ export namespace HostedInventoryItemProvider
                     .then(() => {
                         if (this.initState === 'loadingServerItems') {
                             this.initState = 'afterServerItemsLoaded';
-                            this.userItemsLoaded = true;
                             this.maintain();
                         }
                     }).catch(error => {
@@ -215,6 +234,10 @@ export namespace HostedInventoryItemProvider
 
             case 'running': {
                 this.checkMaintainItemCache();
+
+                // Does its own retry management and clears snapshotToProcess on success or final failure:
+                void this.processSnapshot(); // Not awaited so maintain can terminate immediately.
+
                 return;
             }
 
@@ -260,6 +283,74 @@ export namespace HostedInventoryItemProvider
             return itemIds;
         }
 
+        public onSnapshotFromProvider(itemVersions: Readonly<{ [p: string]: number }>): void {
+            if (this.loadUserItems) {
+                this.snapshotToProcess = itemVersions;
+            }
+        }
+
+        private async processSnapshot(): Promise<void> {
+            if (!this.running || this.snapshotToProcess === null || this.isProcessingSnapshot) {
+                return;
+            }
+
+            this.snapshotRetryStrategy ??= this.retryStrategyMaker.makeRetryStrategy();
+            if (this.snapshotRetryStrategy.getNoTriesLeft()) {
+                // Give up on this snapshot:
+                this.snapshotToProcess = null;
+                this.snapshotRetryStrategy = null;
+                return;
+            }
+            if (!this.snapshotRetryStrategy.getTryNow(Date.now())) {
+                return;
+            }
+
+            try {
+                this.isProcessingSnapshot = true;
+                const itemVersions = this.snapshotToProcess;
+                await this.processSnapshotOrThrow(itemVersions);
+                this.hasProcessedAnySnapshotSuccessfully = true;
+                if (this.snapshotToProcess === itemVersions) {
+                    this.snapshotToProcess = null;
+                    this.snapshotRetryStrategy = null;
+                }
+            } catch (error) {
+                log.info('HostedInventoryItemProvider.processSnapshot: processSnapshotOrThrow failed.', error);
+            } finally {
+                this.isProcessingSnapshot = false;
+            }
+        }
+
+        private async processSnapshotOrThrow(itemVersions: Readonly<{ [p: string]: number }>): Promise<void> {
+            const itemsToFetch: string[] = [];
+            for (const [itemId, item] of this.backpack.getItems()) {
+                if (
+                    ItemProperties.getProviderId(item) === this.id
+                    && ItemProperties.getVersion(item) !== itemVersions[itemId]
+                ) {
+                    itemsToFetch.push(itemId); // Updated or deleted.
+                }
+            }
+            for (const itemId of Object.keys(itemVersions)) {
+                if (this.backpack.getItemOrNull(itemId) === null) { // ID Collision is assumed to never happen.
+                    itemsToFetch.push(itemId); // New.
+                }
+            }
+            if (itemsToFetch.length === 0) {
+                return;
+            }
+
+            // Let errors fall through:
+            const fetchedItems: ReadonlyArray<ItemProperties> = await this.getOwnItemsFromServer(itemsToFetch);
+            if (!this.running) {
+                return;
+            }
+
+            const fetchedItemIds: Set<string> = new Set(fetchedItems.map(item => ItemProperties.getId(item)));
+            const deletedItemIds = itemsToFetch.filter(itemId => !fetchedItemIds.has(itemId));
+            await this.backpack.onItemUpdateFromProvider(deletedItemIds, fetchedItems);
+        }
+
         async getItemsByInventoryItemIds(itemsToGet: ItemProperties[]): Promise<ItemProperties[]>
         {
             const { itemsLoaded, itemsToLoadByInventory } = this.getItemsLoadedAndInventoryItemIdsToLoad(itemsToGet);
@@ -284,26 +375,28 @@ export namespace HostedInventoryItemProvider
             return { itemsLoaded, itemsToLoad }
         }
 
-        async loadServerItems(): Promise<void>
-        {
-            let itemIds = await this.getItemIds();
-
-            let multiItemProperties = {};
-            if (itemIds.length > 0) {
-                try {
-                    const request = new RpcProtocol.UserGetItemPropertiesRequest(this.userId, this.accessToken, this.app.getLanguage(), this.userId, itemIds);
-                    const response = <RpcProtocol.UserGetItemPropertiesResponse>await this.rpcClient.call(this.getConfig().itemApiUrl, request);
-                    multiItemProperties = response.multiItemProperties;
-                } catch (error) {
-                    // this.handleException(ex);
-                    throw error;
-                }
-            }
-
+        public async loadServerItems(): Promise<void> {
+            const itemIds = await this.getItemIds();
             if (!this.running) {
                 return;
             }
-            await this.backpack.onItemUpdateFromProvider([], Object.values(multiItemProperties));
+            const items: ItemProperties[] = await this.getOwnItemsFromServer(itemIds);
+            if (!this.running) {
+                return;
+            }
+            await this.backpack.onItemUpdateFromProvider([], items);
+        }
+
+        private async getOwnItemsFromServer(itemIds: ReadonlyArray<string>): Promise<ItemProperties[]> {
+            if (itemIds.length === 0) {
+                return [];
+            }
+            const itemApiUrl = this.getConfig().itemApiUrl;
+            const lang = this.app.getLanguage();
+            const request = new RpcProtocol.UserGetItemPropertiesRequest(this.userId, this.accessToken, lang, this.userId, itemIds);
+            const response = <RpcProtocol.UserGetItemPropertiesResponse>await this.rpcClient.call(itemApiUrl, request);
+            const items = Object.values(response.multiItemProperties);
+            return items;
         }
 
         async loadWeb3Items(): Promise<void>
@@ -335,7 +428,7 @@ export namespace HostedInventoryItemProvider
             }
 
             for (const itemId of unverifiedWeb3ItemIds) {
-                this.deleteItem(itemId, {});
+                void this.deleteItem(itemId, {}); // Intentionally done asynchronously.
             }
         }
 
@@ -474,14 +567,22 @@ export namespace HostedInventoryItemProvider
 
         private getGenericItemId(): string
         {
-            const filter = props => as.Bool(props[Pid.N3qAspect], false) && props[Pid.Provider] === this.id;
-            const clientItemIds = this.backpack.findItems(filter).map(item => ItemProperties.getId(item));
-
-            if (clientItemIds.length === 0) {
+            const clientItemId = this.getGenericItemIdOrNull();
+            if (clientItemId === null) {
                 throw new ItemException(ItemException.Fact.NotCreated, ItemException.Reason.NoClientItem, '');
             }
+            return clientItemId;
+        }
 
-            return clientItemIds[0];
+        private getGenericItemIdOrNull(): null|string {
+            const filter = (props: ItemProperties): boolean => {
+                return as.Bool(props[Pid.N3qAspect], false) && props[Pid.Provider] === this.id;
+            };
+            const clientItems = this.backpack.findItems(filter);
+            if (clientItems.length === 0) {
+                return null;
+            }
+            return ItemProperties.getId(clientItems[0]);
         }
 
         async applyItemToItem(activeId: string, passiveId: string): Promise<ItemProperties>
@@ -619,9 +720,7 @@ export namespace HostedInventoryItemProvider
 
         async itemAction(itemId: string, action: string, args: any, involvedIds: string[], allowUnrezzed: boolean): Promise<ItemProperties>
         {
-            let createdIds = [];
             let deletedIds = [];
-            let changedIds = [];
             let result = {};
             let multiItemProperties: { [prop: string]: ItemProperties } = {};
             try {
@@ -638,39 +737,13 @@ export namespace HostedInventoryItemProvider
                 request.responseMode = 'items';
                 const response = <RpcProtocol.UserItemActionResponse>await this.rpcClient.call(this.getConfig().itemApiUrl, request);
 
-                createdIds = response.created;
                 deletedIds = response.deleted;
-                changedIds = response.changed;
                 result = response.result;
                 multiItemProperties = response.multiItemProperties;
 
             } catch (ex) {
                 this.handleException(ex);
             }
-
-            // let changedOrCreated = [];
-            // for (let i = 0; i < changedIds.length; i++) {
-            //     const id = changedIds[i];
-            //     if (!changedOrCreated.includes(id)) {
-            //         changedOrCreated.push(id);
-            //     }
-            // }
-            // for (let i = 0; i < createdIds.length; i++) {
-            //     const id = createdIds[i];
-            //     if (!changedOrCreated.includes(id)) {
-            //         changedOrCreated.push(id);
-            //     }
-            // }
-
-            // if (changedOrCreated.length > 0) {
-            //     try {
-            //         const request = new RpcProtocol.UserGetItemPropertiesRequest(this.userId, this.accessToken, this.app.getLanguage(), this.userId, changedOrCreated);
-            //         const response = <RpcProtocol.UserGetItemPropertiesResponse>await this.rpcClient.call(this.config().itemApiUrl, request);
-            //         multiItemProperties = response.multiItemProperties;
-            //     } catch (ex) {
-            //         this.handleException(ex);
-            //     }
-            // }
 
             await this.backpack.onItemUpdateFromProvider(deletedIds ?? [], Object.values(multiItemProperties ?? {}));
             return result;
@@ -740,85 +813,62 @@ export namespace HostedInventoryItemProvider
             }
         }
 
-        nicknameKnownByServer = '';
-        avatarKnownByServer = '';
-        stanzaOutFilter(stanza: XmlElement): XmlElement
-        {
-            if (!this.running || !this.userItemsLoaded || stanza.name !== 'presence') {
-                return stanza;
-            }
-            const type = as.String(stanza.attrs['type'], 'available');
-            if (type !== 'available') {
+        public stanzaOutFilter(stanza: XmlElement): XmlElement {
+            if (
+                !this.running
+                || stanza.name !== 'presence'
+                || (stanza.attrs['type'] ?? 'available') !== 'available'
+            ) {
                 return stanza;
             }
 
-            const filter = stanzaChild => (stanzaChild.attrs == null) ? false : stanzaChild.attrs.xmlns === 'vp:props';
+            const filter = (stanzaChild: XmlElement): boolean => {
+                return stanzaChild.attrs?.['xmlns'] === 'vp:props';
+            };
             const vpPropsNode = stanza.getChildren('x').find(filter);
             const attrs = vpPropsNode?.attrs;
-            if (!attrs) {
-                return stanza;
-            }
 
-            const vpNickname = as.String(attrs.Nickname);
-            if (vpNickname !== '' && vpNickname !== this.nicknameKnownByServer) {
-                this.nicknameKnownByServer = vpNickname;
-                /* (intentionally async) */ this.sendNicknameToServer(vpNickname).catch(error =>
-                {
-                    log.info('HostedInventoryItemProvider.stanzaOutFilter', 'set nickname=', vpNickname, ' at server failed', error);
-                });
-            }
-
-            const vpAvatar = as.String(attrs.AvatarUrl);
-            if (vpAvatar !== '' && vpAvatar !== this.avatarKnownByServer) {
-                this.avatarKnownByServer = vpAvatar;
-                /* (intentionally async) */ this.sendAvatarToServer(vpAvatar).catch(error =>
-                {
-                    log.info('HostedInventoryItemProvider.stanzaOutFilter', 'set avatar=', vpAvatar, ' at server failed', error);
-                });
-            }
+            void this.sendNicknameToServer(as.NonEmptyStringOrNull(attrs?.['Nickname'])); // intentionally async.
+            void this.sendAvatarToServer(as.NonEmptyStringOrNull(attrs?.['AvatarUrl'])); // intentionally async.
 
             return stanza;
         }
 
-        async sendNicknameToServer(nickname: string)
-        {
-            const itemId = this.getGenericItemId();
-
+        private async sendNicknameToServer(nickname: null|string): Promise<void> {
+            if (this.isSendingNicknameToServer || nickname === null || nickname === this.nicknameKnownByServer) {
+                return;
+            }
+            const itemId = this.getGenericItemIdOrNull();
+            if (itemId === null) {
+                return; // no n3q item loaded (yet).
+            }
             try {
-                const result = await this.itemAction(
-                    itemId,
-                    'N3q.SetNickname',
-                    {
-                        Nickname: nickname,
-                    },
-                    [itemId],
-                    true
-                );
-
-                return result;
+                this.isSendingNicknameToServer = true;
+                await this.itemAction(itemId, 'N3q.SetNickname', { Nickname: nickname }, [itemId], true);
+                this.nicknameKnownByServer = nickname;
             } catch (ex) {
                 log.info('HostedInventoryItemProvider.sendNicknameToServer', 'set nickname at server failed', ex);
+            } finally {
+                this.isSendingNicknameToServer = false;
             }
         }
 
-        async sendAvatarToServer(avatar: string)
-        {
-            const itemId = this.getGenericItemId();
-
+        private async sendAvatarToServer(avatar: null|string): Promise<void> {
+            if (this.isSendingAvatarToServer || avatar === null || avatar === this.avatarKnownByServer) {
+                return;
+            }
+            const itemId = this.getGenericItemIdOrNull();
+            if (itemId === null) {
+                return; // no n3q item loaded (yet).
+            }
             try {
-                const result = await this.itemAction(
-                    itemId,
-                    'N3q.SetAvatar',
-                    {
-                        Avatar: avatar,
-                    },
-                    [itemId],
-                    true
-                );
-
-                return result;
+                this.isSendingAvatarToServer = true;
+                await this.itemAction(itemId, 'N3q.SetAvatar', { Avatar: avatar }, [itemId], true);
+                this.avatarKnownByServer = avatar;
             } catch (ex) {
                 log.info('HostedInventoryItemProvider.sendAvatarToServer', 'set avatar at server failed', ex);
+            } finally {
+                this.isSendingAvatarToServer = false;
             }
         }
 

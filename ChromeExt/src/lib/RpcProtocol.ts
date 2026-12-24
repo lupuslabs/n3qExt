@@ -111,9 +111,9 @@ export namespace RpcProtocol
             token: string,
             lang: string,
             public inventory: string,
-            public items: string[],
-            ) { super(user, token, lang); }
-        }
+            public items: ReadonlyArray<string>,
+        ) { super(user, token, lang); }
+    }
     export class UserGetItemPropertiesResponse extends ItemApiResponse
     {
         multiItemProperties: { [id: string]: ItemProperties; };
